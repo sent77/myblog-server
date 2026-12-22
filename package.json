@@ -1,0 +1,22 @@
+{
+  "name": "myblog-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "个人博客系统 myblog-vue 的后端服务（Node.js + Express + SQLite），实现《前后端对接文档》全部接口",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "seed": "node --disable-warning=ExperimentalWarning scripts/reset-db.js",
+    "test": "node --disable-warning=ExperimentalWarning scripts/smoke-test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "express": "^5.1.0",
+    "multer": "^2.0.2"
+  }
+}
