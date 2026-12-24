@@ -215,6 +215,7 @@ router.post('/batch-delete', requireLogin, (req, res) => {
       if (!a) continue
       if (req.session.role === 'blogger' && a.BlogID !== req.session.blogId) continue
       run('DELETE FROM replay WHERE n_id = ?', rawId)
+      run('DELETE FROM article_reaction WHERE n_id = ?', rawId)
       deleted += run('DELETE FROM news WHERE n_id = ?', rawId).changes
     }
   })
@@ -268,6 +269,7 @@ router.delete('/:id', requireLogin, (req, res) => {
   const article = loadWritableArticle(req)
   tx(() => {
     run('DELETE FROM replay WHERE n_id = ?', article.n_id)
+    run('DELETE FROM article_reaction WHERE n_id = ?', article.n_id)
     run('DELETE FROM news WHERE n_id = ?', article.n_id)
   })
   return ok(res, null)

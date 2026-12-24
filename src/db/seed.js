@@ -30,7 +30,7 @@ export function seedDatabase(conn) {
     conn.exec(`DELETE FROM ${t}`)
   }
   // 重置自增序列，使新数据 ID 从种子最大值继续递增
-  conn.exec("DELETE FROM sqlite_sequence WHERE name IN ('blog','admin','category','news','replay','message','link','picture','tb_message')")
+  conn.exec("DELETE FROM sqlite_sequence WHERE name IN ('blog','admin','category','news','replay','message','link','picture','tb_message','article_reaction')")
 
   const ins = (sql, rows) => {
     const stmt = conn.prepare(sql)

@@ -54,6 +54,7 @@ router.delete('/blogs/:BlogID', (req, res) => {
 
   tx(() => {
     // 文档 4.3：级联删除 news、replay、categories、pictures、contacts；不删除留言 message 与友链 link
+    run('DELETE FROM article_reaction WHERE n_id IN (SELECT n_id FROM news WHERE BlogID = ?)', id)
     run('DELETE FROM replay WHERE n_id IN (SELECT n_id FROM news WHERE BlogID = ?)', id)
     run('DELETE FROM news WHERE BlogID = ?', id)
     run('DELETE FROM category WHERE BlogID = ?', id)
