@@ -11,7 +11,7 @@ import path from 'node:path'
 const tmpDb = path.join(os.tmpdir(), `myblog-smoke-${Date.now()}.db`)
 process.env.DB_FILE = tmpDb
 
-const { initDatabase, closeDatabase } = await import('../src/db/index.js')
+const { initDatabase, closeDatabase, get } = await import('../src/db/index.js')
 const { createApp } = await import('../src/app.js')
 
 initDatabase()
@@ -42,7 +42,11 @@ function section(title) {
 
 class Client {
   constructor() {
-    this.cookie = ''
+    this.cookies = {}
+  }
+  get cookie() {
+    const keys = Object.keys(this.cookies).sort((a) => (a === 'myblog_sid' ? -1 : 0))
+    return keys.map((k) => `${k}=${this.cookies[k]}`).join('; ')
   }
   async req(method, url, { body, rawBody, headers } = {}) {
     const h = { ...(headers || {}) }
@@ -63,7 +67,10 @@ class Client {
       const idx = pair.indexOf('=')
       const k = pair.slice(0, idx).trim()
       const v = pair.slice(idx + 1).trim()
-      if (k === 'myblog_sid') this.cookie = v ? `myblog_sid=${v}` : ''
+      if (k) {
+        if (v) this.cookies[k] = v
+        else delete this.cookies[k]
+      }
     }
     let json = null
     try {
@@ -259,6 +266,59 @@ let addedMessageId = 0
 /* ============================================================
  * 3. 认证与会话
  * ============================================================ */
+section('文章点赞与收藏落库 / 匿名访客隔离 / 服务端分页组合')
+{
+  const guest2 = new Client()
+  let r = await guest.get('/api/articles/1/reactions')
+  check('GET 互动状态返回初始零值且签发 myblog_vid Cookie', okData(r) && guest.cookie.includes('myblog_vid=') && dataOf(r).likeCount === 0 && dataOf(r).bookmarkCount === 0 && dataOf(r).liked === false, guest.cookie)
+
+  r = await guest.put('/api/articles/1/reactions', { kind: 'like', active: true })
+  check('点赞落库成功：liked=true 且 likeCount=1', okData(r) && dataOf(r).liked === true && dataOf(r).likeCount === 1)
+  r = await guest.put('/api/articles/1/reactions', { kind: 'like', active: true })
+  check('重复点赞幂等：再次 active=true 不会重复累加（仍为 1）', okData(r) && dataOf(r).likeCount === 1)
+
+  r = await guest.put('/api/articles/1/reactions', { kind: 'bookmark', active: true })
+  check('收藏落库成功：bookmarked=true 且 bookmarkCount=1', okData(r) && dataOf(r).bookmarked === true && dataOf(r).bookmarkCount === 1)
+  r = await guest.get('/api/articles/1/reactions')
+  check('刷新重新查询后点赞与收藏状态仍在（持久化）', dataOf(r).liked === true && dataOf(r).bookmarked === true)
+
+  r = await guest2.get('/api/articles/1/reactions')
+  check('不同匿名访客看到全局总数但个人状态独立（guest2 liked=false, likeCount=1）', okData(r) && dataOf(r).liked === false && dataOf(r).likeCount === 1)
+  r = await guest2.put('/api/articles/1/reactions', { kind: 'like', active: true })
+  check('第二位访客点赞后 likeCount 累加到 2', dataOf(r).likeCount === 2 && dataOf(r).liked === true)
+
+  r = await guest.put('/api/articles/1/reactions', { kind: 'like', active: false })
+  check('取消点赞：guest 取消后 likeCount 回到 1（guest2 不受影响）', okData(r) && dataOf(r).liked === false && dataOf(r).likeCount === 1)
+  r = await guest.put('/api/articles/1/reactions', { kind: 'like', active: false })
+  check('重复取消点赞幂等：likeCount 仍为 1', okData(r) && dataOf(r).likeCount === 1)
+
+  r = await guest.put('/api/articles/1/reactions', { kind: 'star', active: true })
+  check('非法互动类型 kind → 400 / 40000', r.status === 400 && r.body.code === 40000, `${r.status}/${msgOf(r)}`)
+  r = await guest.put('/api/articles/1/reactions', { kind: 'like', active: 'yes' })
+  check('非布尔 active → 400 / 40000', r.status === 400 && r.body.code === 40000)
+  r = await guest.get('/api/articles/99999/reactions')
+  check('查询不存在文章互动 → 40400', r.status === 404 && r.body.code === 40400)
+  r = await guest.put('/api/articles/99999/reactions', { kind: 'like', active: true })
+  check('对不存在文章点赞 → 40400', r.status === 404 && r.body.code === 40400)
+
+  const headerClient = new Client()
+  r = await headerClient.req('PUT', '/api/articles/1/reactions', { body: { kind: 'like', active: true }, headers: { 'X-Visitor-Id': 'visitor-header-test-01' } })
+  check('支持 X-Visitor-Id 请求头写入互动（累计为 2）', okData(r) && dataOf(r).likeCount === 2, JSON.stringify(dataOf(r)))
+  await headerClient.req('PUT', '/api/articles/1/reactions', { body: { kind: 'like', active: false }, headers: { 'X-Visitor-Id': 'visitor-header-test-01' } })
+
+  const p1 = dataOf(await guest.get('/api/articles?page=1&pageSize=6'))
+  const p2 = dataOf(await guest.get('/api/articles?page=2&pageSize=6'))
+  const p3 = dataOf(await guest.get('/api/articles?page=3&pageSize=6'))
+  const p1Ids = new Set(p1.list.map((a) => a.n_id))
+  check('第 1/2/3 页分页正确且页间无重复（6 + 6 + 3 = 15）', p1.list.length === 6 && p2.list.length === 6 && p3.list.length === 3 && p2.list.every((a) => !p1Ids.has(a.n_id)))
+  r = await guest.get('/api/articles?page=1&pageSize=3&sort=hit')
+  check('sort=hit 与服务端分页组合：首篇为阅读量最高的 n_id=3', okData(r) && dataOf(r).list[0].n_id === 3 && dataOf(r).list.length === 3 && dataOf(r).total === 15)
+  r = await guest.get('/api/articles?page=1&pageSize=2&cId=1&sort=hit')
+  check('cId 与 sort 及 pageSize 组合筛选生效', okData(r) && dataOf(r).list.every((a) => a.c_id === 1) && dataOf(r).total === 4 && dataOf(r).pageSize === 2)
+  r = await guest.get('/api/articles?page=0&pageSize=500')
+  check('非法分页参数自动归一化（page≥1，pageSize≤100）', okData(r) && dataOf(r).page === 1 && dataOf(r).pageSize === 100)
+}
+
 section('认证：登录 / 会话 / 退出')
 {
   let r = await blogger.post('/api/auth/blogger/login', { userName: 'mingrifdw', passWord: 'wrong' })
@@ -525,6 +585,8 @@ section('文章删除与批量删除（级联删除评论）')
 {
   let r = await guest.post(`/api/articles/${newArticleId}/replies`, { nick: '级联测试', title: 'x', content: '随文章一起删除' })
   const rid = dataOf(r).r_id
+  await guest.put(`/api/articles/${newArticleId}/reactions`, { kind: 'like', active: true })
+  await guest.put(`/api/articles/${newArticleId}/reactions`, { kind: 'bookmark', active: true })
   r = await blogger.del(`/api/articles/${newArticleId}`)
   check('删除文章成功', okData(r) && dataOf(r) === null)
   r = await guest.get(`/api/articles/${newArticleId}`)
@@ -533,13 +595,17 @@ section('文章删除与批量删除（级联删除评论）')
   check('被删文章的评论接口返回 40400', r.status === 404)
   r = await blogger.get('/api/admin/replies?keyword=' + encodeURIComponent('级联测试'))
   check('文章删除后其评论一并级联删除', okData(r) && dataOf(r).length === 0, `rid=${rid}`)
+  check('文章删除后其点赞与收藏记录一并级联删除', get('SELECT COUNT(*) AS c FROM article_reaction WHERE n_id = ?', newArticleId).c === 0)
 
   // 批量删除
   const a1 = dataOf(await blogger.post('/api/articles', { title: '批删文章1', content: 'c1' }))
   const a2 = dataOf(await blogger.post('/api/articles', { title: '批删文章2', content: 'c2' }))
   await guest.post(`/api/articles/${a1.n_id}/replies`, { nick: 'x', title: 'x', content: 'x' })
+  await guest.put(`/api/articles/${a1.n_id}/reactions`, { kind: 'like', active: true })
+  await guest.put(`/api/articles/${a2.n_id}/reactions`, { kind: 'bookmark', active: true })
   r = await blogger.post('/api/articles/batch-delete', { ids: [a1.n_id, a2.n_id, 999999] })
   check('批量删除文章返回 { deleted: 2 }', okData(r) && dataOf(r).deleted === 2, JSON.stringify(dataOf(r)))
+  check('批量删除文章后其互动记录一并清理', get('SELECT COUNT(*) AS c FROM article_reaction WHERE n_id IN (?, ?)', a1.n_id, a2.n_id).c === 0)
   r = await guest.get('/api/stats')
   check('批量删除后文章总数回到 15', dataOf(r).articles === 15 && dataOf(r).replies === 24, JSON.stringify({ a: dataOf(r).articles, r: dataOf(r).replies }))
   r = await blogger.post('/api/articles/batch-delete', { ids: [] })

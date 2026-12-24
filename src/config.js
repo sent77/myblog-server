@@ -22,6 +22,10 @@ export const MAX_UPLOAD_SIZE = 5 * 1024 * 1024 // 5 MB
 export const SESSION_COOKIE = 'myblog_sid'
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 天
 
+/** 匿名访客标识（用于未登录用户的点赞 / 收藏持久化，Cookie 中只存随机访客 ID） */
+export const VISITOR_COOKIE = 'myblog_vid'
+export const VISITOR_TTL_MS = 365 * 24 * 60 * 60 * 1000 // 1 年
+
 /** 演示用「重置为初始数据」开关：生产环境移除/关闭 */
 export const ALLOW_RESET = process.env.NODE_ENV !== 'production'
 

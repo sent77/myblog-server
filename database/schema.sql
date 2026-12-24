@@ -99,6 +99,16 @@ CREATE TABLE IF NOT EXISTS tb_message (
   BlogID      INTEGER NOT NULL REFERENCES blog(BlogID) ON DELETE CASCADE
 );
 
+-- 文章点赞与收藏表（匿名访客标识区分用户）
+CREATE TABLE IF NOT EXISTS article_reaction (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  n_id       INTEGER NOT NULL REFERENCES news(n_id) ON DELETE CASCADE,
+  visitor_id TEXT    NOT NULL,
+  kind       TEXT    NOT NULL CHECK (kind IN ('like', 'bookmark')),
+  created_at TEXT    NOT NULL,
+  UNIQUE (n_id, visitor_id, kind)
+);
+
 -- 服务端会话表（Cookie 中仅保存随机 sid）
 CREATE TABLE IF NOT EXISTS session (
   sid        TEXT    PRIMARY KEY,
@@ -120,3 +130,5 @@ CREATE INDEX IF NOT EXISTS idx_message_mdate  ON message(mdate);
 CREATE INDEX IF NOT EXISTS idx_picture_blog   ON picture(BlogID);
 CREATE INDEX IF NOT EXISTS idx_contact_blog   ON tb_message(BlogID);
 CREATE INDEX IF NOT EXISTS idx_session_expire ON session(expiresAt);
+CREATE INDEX IF NOT EXISTS idx_reaction_news_kind ON article_reaction(n_id, kind);
+CREATE INDEX IF NOT EXISTS idx_reaction_visitor   ON article_reaction(visitor_id, kind);

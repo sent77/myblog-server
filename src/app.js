@@ -5,9 +5,11 @@
 import express from 'express'
 import { UPLOAD_DIR, UPLOAD_URL_PREFIX } from './config.js'
 import { sessionMiddleware } from './middleware/session.js'
+import { visitorMiddleware } from './middleware/visitor.js'
 import { notFoundHandler, errorHandler } from './middleware/error.js'
 import authRoutes from './routes/auth.js'
 import blogRoutes from './routes/blogs.js'
+import reactionRoutes from './routes/reactions.js'
 import articleRoutes from './routes/articles.js'
 import replyRoutes from './routes/replies.js'
 import categoryRoutes from './routes/categories.js'
@@ -40,8 +42,9 @@ export function createApp() {
     next()
   })
 
-  // 解析 Cookie 会话 → req.session
+  // 解析 Cookie 会话 → req.session；解析或签发匿名访客标识 → req.visitorId
   app.use(sessionMiddleware)
+  app.use(visitorMiddleware)
 
   // 上传图片静态托管：/uploads/xxx.png
   app.use(UPLOAD_URL_PREFIX, express.static(UPLOAD_DIR, { fallthrough: true, maxAge: '7d' }))
@@ -54,6 +57,7 @@ export function createApp() {
   // 业务路由（全部挂在 /api 下）
   app.use('/api/auth', authRoutes)
   app.use('/api/blogs', blogRoutes)
+  app.use('/api/articles', reactionRoutes)
   app.use('/api/articles', articleRoutes)
   app.use('/api/replies', replyRoutes)
   app.use('/api/categories', categoryRoutes)

@@ -11,6 +11,7 @@
 | 数据库 | SQLite（`data/myblog.db`，首次启动自动建表 + 写入种子数据） |
 | 密码 | bcrypt 哈希存储，任何接口不返回 `PassWord` |
 | 会话 | HttpOnly + SameSite=Lax Cookie（`myblog_sid`），服务端 `session` 表 |
+| 匿名访客 | 点赞/收藏使用 HttpOnly Cookie `myblog_vid` 标识访客（也可传 `X-Visitor-Id` 头），无需登录即可落库且互不串号 |
 | 上传 | multer 内存存储，仅 `image/*`、≤ 5MB，保存到 `public/uploads/`，通过 `/uploads/xxx` 访问 |
 | 端口 | `http://127.0.0.1:3001`（可用环境变量 `PORT` / `HOST` / `DB_FILE` 覆盖） |
 
@@ -26,7 +27,7 @@ npm install --registry=https://registry.npmjs.org
 npm start            # http://127.0.0.1:3001 ，健康检查 GET /api/health
 npm run dev          # 开发模式（node --watch，改代码自动重启）
 
-npm test             # 接口冒烟测试（独立临时库，197 项断言）
+npm test             # 接口冒烟测试（独立临时库，217 项断言）
 npm run seed         # 删除 data/myblog.db 并重建数据库 + 种子数据
 ```
 
@@ -52,7 +53,7 @@ myblog-server/
 ├─ public/uploads/            上传的图片（/uploads/** 静态访问）
 ├─ scripts/
 │  ├─ reset-db.js             重建数据库 + 种子数据（npm run seed）
-│  └─ smoke-test.js           197 项接口冒烟测试（npm test）
+│  └─ smoke-test.js           217 项接口冒烟测试（npm test）
 └─ src/
    ├─ app.js                  Express 装配：JSON、CORS、会话、静态资源、路由、错误处理
    ├─ config.js               端口 / 数据库路径 / 上传限制 / 会话 Cookie / 重置开关
@@ -122,6 +123,8 @@ myblog-server/
 | GET | `/api/articles/:id/neighbors` | 公开 | `{ prev, next }`（按 `n_date` 比较，可为 `null`） |
 | POST | `/api/articles/:id/hit` | 公开 | 原子自增 `n_hit = n_hit + 1`，返回 `{ n_hit }` |
 | GET | `/api/articles/:id/replies` | 公开 | 评论数组，`r_date` 倒序 |
+| GET | `/api/articles/:id/reactions` | 公开 | `{ liked, bookmarked, likeCount, bookmarkCount }`，首次访问签发匿名访客 Cookie `myblog_vid` |
+| PUT | `/api/articles/:id/reactions` | 公开 | `{ kind: 'like'\|'bookmark', active: boolean }` 幂等设置点赞/收藏，返回最新互动汇总 |
 | POST | `/api/articles/:id/replies` | 公开 | `{ nick, title, content }`；校验昵称 ≤20、标题 ≤30（空则 `无标题`）、内容 ≤300；同步重算 `news.n_re` |
 | GET | `/api/replies/latest?limit=5` | 公开 | 最新评论（含 `n_title`） |
 | GET | `/api/categories?blogId=` | 公开 | `[{ c_id, c_name, BlogID, count }]` |
@@ -170,6 +173,7 @@ myblog-server/
 
 - **新增 / 删除评论** → 重算 `news.n_re = COUNT(replay WHERE n_id=?)`。
 - **阅读量** → `UPDATE news SET n_hit = n_hit + 1` 原子自增。
+- **点赞 / 收藏** → 存入 `article_reaction` 表（`UNIQUE(n_id, visitor_id, kind)`，`CHECK kind IN ('like','bookmark')`），按匿名访客 `myblog_vid` 隔离；采用 `INSERT OR IGNORE` / 精确删除实现幂等，删除文章或删除博客时级联清理。
 - **删除文章（单 / 批量）** → 同时删除其全部评论；博主只能操作自己博客的文章。
 - **删除分类** → 该分类下文章 `c_id` 置 `0`，不删文章。
 - **删除博客** → 级联删除文章、评论、分类、图片、联系人；保留留言与友链。
@@ -219,7 +223,7 @@ export default defineConfig({
 
 ```bash
 npm test
-# 结果：通过 197 项，失败 0 项
+# 结果：通过 217 项，失败 0 项
 ```
 
 `scripts/smoke-test.js` 使用独立的临时 SQLite 文件与随机端口启动服务，不会污染 `data/myblog.db`。覆盖：
@@ -227,7 +231,8 @@ npm test
 - 文档第 6 节全部接口的正常路径与校验失败文案（第 7 节提示文案逐条核对）；
 - 登录 / Cookie 会话 / `/api/auth/me` / 退出 / 注册自动登录；
 - 权限：未登录 401、博主访问 `/api/sys/**` 403、跨博客越权 403、管理员可跨博客管理；
-- 级联：删除分类文章归类未分类、删除 / 批量删除评论重算 `n_re`、删除 / 批量删除文章级联删评论、删除博客级联清理且保留留言 / 友链；
+- 级联：删除分类文章归类未分类、删除 / 批量删除评论重算 `n_re`、删除 / 批量删除文章级联删评论与互动记录、删除博客级联清理且保留留言 / 友链；
+- 点赞与收藏落库：幂等设置、多匿名访客隔离、参数校验、刷新后持久化与级联清理；服务端分页边界与组合筛选；
 - 上传：图片成功、非图片 400、超 5MB 400、删除图片记录同步清理文件；
 - 系统管理：新增 / 删除管理员（禁止删当前账号与最后一个超管）、至少保留一个博客；
 - 统一错误响应（404 路由、非法 JSON、非法 ID、`{ code, message, data }` 结构）。

@@ -120,3 +120,16 @@ CREATE TABLE session (
   expiresAt  BIGINT      NOT NULL,
   KEY idx_session_expire (expiresAt)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 文章点赞与收藏表（匿名访客标识区分用户）
+CREATE TABLE article_reaction (
+  id         INT AUTO_INCREMENT PRIMARY KEY,
+  n_id       INT         NOT NULL,
+  visitor_id VARCHAR(64) NOT NULL,
+  kind       VARCHAR(10) NOT NULL,
+  created_at DATETIME    NOT NULL,
+  UNIQUE KEY uk_reaction (n_id, visitor_id, kind),
+  KEY idx_reaction_visitor (visitor_id, kind),
+  CONSTRAINT fk_reaction_news FOREIGN KEY (n_id) REFERENCES news(n_id) ON DELETE CASCADE,
+  CHECK (kind IN ('like', 'bookmark'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
